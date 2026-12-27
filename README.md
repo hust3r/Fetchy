@@ -12,6 +12,7 @@ Fast and minimal system fetch tool written in Rust. Built for CachyOS/Arch, work
 ## Install
 
 The Linux binary and `.deb` need glibc 2.39 or newer. On older systems, build from source.
+AUR Support soon!
 
 ### Arch / CachyOS / Manjaro
 
