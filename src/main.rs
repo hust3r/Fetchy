@@ -5,7 +5,7 @@ use std::net::UdpSocket;
 use std::path::Path;
 use std::time::Instant;
 
-const VERSION: &str = "2.4.1";
+const VERSION: &str = "2.5.0";
 const R: &str = "\x1b[0m";
 const B: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -13,6 +13,7 @@ const DIM: &str = "\x1b[2m";
 const SUPPORTED_OS: &[&str] = &[
     "cachyos", "arch", "endeavouros", "manjaro", "ubuntu", "mint", "pop",
     "debian", "kali", "fedora", "opensuse", "alpine", "gentoo", "void", "nixos", "linux",
+    "mx", "zorin", "windows",
 ];
 
 fn logo(id: &str) -> Option<(&'static str, &'static [&'static str])> {
@@ -22,7 +23,7 @@ fn logo(id: &str) -> Option<(&'static str, &'static [&'static str])> {
         "endeavouros" => Some(("\x1b[38;5;135m", &["     /''''.     ", "   .'  __  '.   ", " .'  .'  '-. \\  ", " '...........'  "])),
         "manjaro" => Some(("\x1b[38;5;41m", &["  +----+  +--+  ", "  |    |  |  |  ", "  |  +-+  |  |  ", "  |  | |  |  |  ", "  +--+ +--+--+  "])),
         "ubuntu" => Some(("\x1b[38;5;208m", &["     .----.     ", "   .' (o)  '.   ", "  | (o)  (o) |  ", "   '.  (o) .'   ", "     '----'     "])),
-        "mint" => Some(("\x1b[38;5;77m", &["  +----------+  ", "  |  _    _  |  ", "  | | |__| | |  ", "  | |_|  |_| |  ", "  +----------+  "])),
+        "mint" | "linuxmint" => Some(("\x1b[38;5;77m", &["  +----------+  ", "  |  _    _  |  ", "  | | |__| | |  ", "  | |_|  |_| |  ", "  +----------+  "])),
         "pop" => Some(("\x1b[38;5;45m", &["  +--------+    ", "  | +--+   |    ", "  | +--+ +-+    ", "  | |           ", "  +-+           "])),
         "debian" => Some(("\x1b[38;5;197m", &["     .----.     ", "   .' .--. '.   ", "  |  | ( )   |  ", "   \\  '--'      ", "    '._         "])),
         "kali" => Some(("\x1b[38;5;33m", &["     .----.     ", "    / .-.  \\    ", "   / /   \\  \\   ", "  / /     \\  \\  ", "  '--'     '--' "])),
@@ -32,6 +33,9 @@ fn logo(id: &str) -> Option<(&'static str, &'static [&'static str])> {
         "gentoo" => Some(("\x1b[38;5;141m", &["    .------.    ", "  .' .----. '.  ", "   \\  '----'  /   ", "     '------'   "])),
         "void" => Some(("\x1b[38;5;71m", &["    .------.    ", "  .' .----. '.  ", "  | | ____ | |  ", "   \\ '------' /   "])),
         "nixos" => Some(("\x1b[38;5;111m", &["   \\   |   /    ", "  -----+-----   ", "      /  |  \\   "])),
+        "mx" => Some(("\x1b[38;5;250m", &["  \\\\  //  ", "   \\\\//   ", "   //\\\\   ", "  //  \\\\  "])),
+        "zorin" => Some(("\x1b[38;5;39m", &["   ______   ", "  /_____/   ", "  ______    ", " /_____/    "])),
+        "windows" => Some(("\x1b[38;5;39m", &["  #### ####  ", "  #### ####  ", "             ", "  #### ####  ", "  #### ####  "])),
         "linux" => Some(("\x1b[38;5;244m", &["     .----.     ", "    / ..   \\    ", "   |  |__|  |   ", "   .' '--' '.   ", "  (__________)  "])),
         _ => None,
     }
@@ -56,6 +60,7 @@ fn os_release() -> (String, String, Vec<String>) {
             else if let Some(v) = l.strip_prefix("ID_LIKE=") { like = v.trim_matches('"').split_whitespace().map(str::to_lowercase).collect(); }
         }
     }
+    if Path::new("/etc/mx-version").exists() { id = "mx".into(); }
     if pretty.is_empty() { pretty = if id.is_empty() { "Linux".into() } else { id.clone() }; }
     (id, pretty, like)
 }
@@ -121,6 +126,75 @@ fn ram(col: &str) -> String {
     format!("{u}/{t} MiB ({p}%) {}", bar(u, t, col))
 }
 
+#[cfg(windows)]
+fn disk(_col: &str) -> String { "unknown".into() }
+
+#[cfg(windows)]
+fn windows_data() -> &'static str {
+    static DATA: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    DATA.get_or_init(|| {
+        let script = r#"
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$o = Get-CimInstance Win32_OperatingSystem
+$c = Get-CimInstance Win32_Processor | Select-Object -First 1
+$v = @(Get-CimInstance Win32_VideoController)
+$d = Get-CimInstance Win32_LogicalDisk | Where-Object DeviceID -eq $env:SystemDrive
+'os=' + $o.Caption
+'kernel=' + $o.Version
+'uptime=' + [int64]((Get-Date) - $o.LastBootUpTime).TotalSeconds
+'cpu=' + $c.Name
+'gpu=' + ($v.Name -join ', ')
+'display=' + (($v | Where-Object CurrentHorizontalResolution | ForEach-Object { '{0}x{1}@{2}Hz' -f $_.CurrentHorizontalResolution, $_.CurrentVerticalResolution, $_.CurrentRefreshRate }) -join ', ')
+'mt=' + $o.TotalVisibleMemorySize
+'mf=' + $o.FreePhysicalMemory
+'dt=' + $d.Size
+'df=' + $d.FreeSpace
+$b = Get-CimInstance Win32_Battery | Select-Object -First 1
+'bc=' + $b.EstimatedChargeRemaining
+'bs=' + $b.BatteryStatus
+$keys = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
+'pkgs=' + @(Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object DisplayName | Sort-Object DisplayName -Unique).Count
+$me = Get-CimInstance Win32_Process | Where-Object ProcessId -eq $PID
+$app = Get-CimInstance Win32_Process | Where-Object ProcessId -eq $me.ParentProcessId
+$sh = Get-CimInstance Win32_Process | Where-Object ProcessId -eq $app.ParentProcessId
+'shell=' + ($sh.Name -replace '\.exe$', '')
+"#;
+        std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", script])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default()
+    })
+}
+
+#[cfg(windows)]
+fn windows_rows(col: &str) -> Vec<(&'static str, String)> {
+    let data = windows_data();
+    let get = |k: &str| data.lines()
+        .find_map(|l| l.split_once('=').filter(|(key, _)| *key == k).map(|(_, v)| v.trim().to_string()))
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "unknown".into());
+    let num = |k: &str| get(k).parse::<u64>().unwrap_or(0);
+    let usage = |t: u64, f: u64, div: u64, unit: &str| {
+        if t == 0 { return "unknown".to_string(); }
+        let u = t.saturating_sub(f);
+        format!("{}/{} {unit} ({}%) {}", u / div, t / div, u * 100 / t, bar(u, t, col))
+    };
+    let s = num("uptime");
+    vec![
+        ("os", get("os")), ("kernel", get("kernel")),
+        ("uptime", format!("{}h {}m", s / 3600, (s / 60) % 60)),
+        ("de/wm", "Explorer".into()),
+        ("pkgs", format!("{} (programs)", get("pkgs"))), ("shell", get("shell")),
+        ("term", if env::var("WT_SESSION").is_ok() { "Windows Terminal".into() }
+            else { env::var("TERM_PROGRAM").unwrap_or_else(|_| "Console Host".into()) }), ("cpu", get("cpu")), ("gpu", get("gpu")),
+        ("display", get("display")),
+        ("memory", usage(num("mt"), num("mf"), 1024, "MiB")),
+        ("disk", usage(num("dt"), num("df"), 1 << 30, "GiB")),
+    ]
+}
+
+#[cfg(unix)]
 fn disk(col: &str) -> String {
     unsafe {
         let path = std::ffi::CString::new("/").unwrap();
@@ -183,6 +257,16 @@ fn pkgs() -> String {
         let n = es.flatten().filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false) && !e.file_name().to_string_lossy().starts_with('.')).count();
         if n > 0 { out.push(format!("{n} (pacman)")); }
     }
+    if let Ok(s) = fs::read_to_string("/var/lib/dpkg/status") {
+        let n = s.lines().filter(|l| *l == "Status: install ok installed").count();
+        if n > 0 { out.push(format!("{n} (dpkg)")); }
+    }
+    if Path::new("/var/lib/rpm").exists() {
+        if let Ok(o) = std::process::Command::new("rpm").arg("-qa").output() {
+            let n = String::from_utf8_lossy(&o.stdout).lines().count();
+            if n > 0 { out.push(format!("{n} (rpm)")); }
+        }
+    }
     let home = env::var("HOME").unwrap_or_default();
     let fp: usize = [format!("{home}/.local/share/flatpak/app"), "/var/lib/flatpak/app".into()].iter()
         .filter_map(|d| fs::read_dir(d).ok())
@@ -198,9 +282,62 @@ fn uptime() -> String {
     if d > 0 { format!("{d}d {h}h {m}m") } else { format!("{h}h {m}m") }
 }
 
+#[cfg(unix)]
+fn battery() -> Option<String> {
+    let mut out = Vec::new();
+    for e in fs::read_dir("/sys/class/power_supply").ok()?.flatten() {
+        let read = |f: &str| fs::read_to_string(e.path().join(f)).unwrap_or_default().trim().to_string();
+        // scope=Device to baterie myszek, padow itp.
+        if read("type") != "Battery" || read("scope") == "Device" { continue; }
+        let cap = read("capacity");
+        if cap.is_empty() { continue; }
+        let state = match read("status").as_str() {
+            "Charging" => " (charging)",
+            "Discharging" => " (discharging)",
+            "Full" => " (full)",
+            "Not charging" => " (plugged in)",
+            _ => "",
+        };
+        out.push(format!("{cap}%{state}"));
+    }
+    (!out.is_empty()).then(|| out.join(", "))
+}
+
+#[cfg(windows)]
+fn battery() -> Option<String> {
+    let get = |k: &str| windows_data().lines()
+        .find_map(|l| l.strip_prefix(k).and_then(|v| v.strip_prefix('=')))
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    let cap = get("bc")?;
+    let state = match get("bs").as_deref() {
+        Some("1") => " (discharging)",
+        Some("2") => " (plugged in)",
+        Some("6" | "7" | "8" | "9") => " (charging)",
+        _ => "",
+    };
+    Some(format!("{cap}%{state}"))
+}
+
+// kolory ANSI w klasycznej konsoli Windowsa
+#[cfg(windows)]
+fn enable_ansi() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetStdHandle(n: u32) -> isize;
+        fn GetConsoleMode(h: isize, mode: *mut u32) -> i32;
+        fn SetConsoleMode(h: isize, mode: u32) -> i32;
+    }
+    unsafe {
+        let h = GetStdHandle(-11i32 as u32);
+        let mut mode = 0u32;
+        if GetConsoleMode(h, &mut mode) != 0 { SetConsoleMode(h, mode | 4); }
+    }
+}
+
 fn render_fetch(override_os: Option<&str>, no_logo: bool, t0: Instant) -> String {
     let (os_id, os_pretty, like) = os_release();
-    let mut cands = vec![override_os.map(str::to_lowercase).unwrap_or(os_id)];
+    let mut cands = vec![override_os.map(str::to_lowercase).unwrap_or(if cfg!(windows) { "windows".into() } else { os_id })];
     if override_os.is_none() { cands.extend(like); }
 
     let (col, art, unsupported) = match cands.iter().find_map(|c| if c == "linux" { None } else { logo(c) }) {
@@ -208,8 +345,8 @@ fn render_fetch(override_os: Option<&str>, no_logo: bool, t0: Instant) -> String
         None => { let (c, l) = logo("linux").unwrap(); (c, l, true) }
     };
 
-    let user = env::var("USER").unwrap_or_else(|_| "user".into());
-    let host = fs::read_to_string("/etc/hostname").unwrap_or_else(|_| "host".into()).trim().to_string();
+    let user = env::var("USER").or_else(|_| env::var("USERNAME")).unwrap_or_else(|_| "user".into());
+    let host = fs::read_to_string("/etc/hostname").ok().or_else(|| env::var("COMPUTERNAME").ok()).unwrap_or_else(|| "host".into()).trim().to_string();
     let kernel = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim().split('-').next().unwrap_or("unknown").to_string();
     let shell = Path::new(&env::var("SHELL").unwrap_or_default()).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "unknown".into());
     let de = env::var("XDG_CURRENT_DESKTOP").or_else(|_| env::var("DESKTOP_SESSION")).unwrap_or_else(|_| "unknown".into());
@@ -221,8 +358,15 @@ fn render_fetch(override_os: Option<&str>, no_logo: bool, t0: Instant) -> String
         ("display", display()), ("cpu", cpu()), ("gpu", gpu()),
         ("memory", ram(col)), ("disk", disk(col)),
     ];
+    if let Some(b) = battery() { rows.push(("battery", b)); }
     let time_idx = rows.len();
     rows.push(("time", "0.00 ms".into()));
+    #[cfg(windows)]
+    {
+        for (k, v) in windows_rows(col) {
+            if let Some(row) = rows.iter_mut().find(|r| r.0 == k) { row.1 = v; }
+        }
+    }
 
     let build_box = |rows: &[(&str, String)]| -> Vec<String> {
         let title = format!("{B}{col}{user}{R}@{B}{host}{R}");
@@ -289,6 +433,8 @@ fn main() {
             let out = render_fetch(Some(os_name), no_logo, t0);
             let ms = t0.elapsed().as_secs_f64() * 1000.0;
             sum += ms;
+            #[cfg(windows)]
+            enable_ansi();
             print!("{out}");
             println!("{B}bench --os {os_name}{R}: {ms:.2} ms\n");
         }
@@ -300,5 +446,8 @@ fn main() {
 
     let t0 = Instant::now();
     let override_os = args.iter().position(|a| a == "--os").and_then(|i| args.get(i + 1)).map(String::as_str);
-    print!("{}", render_fetch(override_os, no_logo, t0));
+    let out = render_fetch(override_os, no_logo, t0);
+    #[cfg(windows)]
+    enable_ansi();
+    print!("{out}");
 }
