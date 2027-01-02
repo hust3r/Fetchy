@@ -5,7 +5,7 @@ use std::net::UdpSocket;
 use std::path::Path;
 use std::time::Instant;
 
-const VERSION: &str = "2.5.0";
+const VERSION: &str = "2.5.1";
 const R: &str = "\x1b[0m";
 const B: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -230,7 +230,77 @@ fn edid_hz(edid: &[u8]) -> Option<u32> {
     (best > 0).then_some(best)
 }
 
+#[cfg(target_os = "linux")]
+fn current_mode(card: &str) -> Vec<String> {
+    use std::os::fd::AsRawFd;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Res { ptrs: [u64; 4], counts: [u32; 4], limits: [u32; 4] }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Crtc {
+        connectors: u64,
+        head: [u32; 6],
+        mode_valid: u32,
+        clock: u32,
+        timings: [u16; 10],
+        tail: [u32; 3],
+        name: [u8; 32],
+    }
+
+    // DRM_IOWR('d', nr, T)
+    fn req<T>(nr: u64) -> u64 { (3u64 << 30) | ((std::mem::size_of::<T>() as u64) << 16) | (0x64 << 8) | nr }
+
+    let mut out = Vec::new();
+    let Ok(file) = fs::File::open(format!("/dev/dri/{card}")) else { return out };
+    let fd = file.as_raw_fd();
+
+    let mut res = Res::default();
+    if unsafe { libc::ioctl(fd, req::<Res>(0xA0) as _, &mut res) } != 0 { return out; }
+    let mut ids = vec![0u32; res.counts[1] as usize];
+    let mut res2 = Res::default();
+    res2.ptrs[1] = ids.as_mut_ptr() as u64;
+    res2.counts[1] = res.counts[1];
+    if unsafe { libc::ioctl(fd, req::<Res>(0xA0) as _, &mut res2) } != 0 { return out; }
+
+    for id in ids {
+        let mut c = Crtc::default();
+        c.head[1] = id;
+        if unsafe { libc::ioctl(fd, req::<Crtc>(0xA1) as _, &mut c) } != 0 || c.mode_valid == 0 { continue; }
+        // timings: 0 hdisplay, 3 htotal, 5 vdisplay, 8 vtotal
+        let (w, ht, h, vt) = (c.timings[0], c.timings[3] as u64, c.timings[5], c.timings[8] as u64);
+        if ht == 0 || vt == 0 { continue; }
+        let hz = (c.clock as f64 * 1000.0 / (ht * vt) as f64).round() as u32;
+        out.push(format!("{w}x{h}@{hz}Hz"));
+    }
+    out
+}
+
+#[cfg(target_os = "linux")]
+fn active_modes() -> Vec<String> {
+    let mut cards = Vec::new();
+    for e in fs::read_dir("/sys/class/drm").into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().to_string();
+        // tylko karty z podlaczonym ekranem, zeby nie budzic drugiego GPU
+        if let Some((card, _)) = n.split_once('-') {
+            if fs::read_to_string(e.path().join("status")).unwrap_or_default().trim() == "connected"
+                && !cards.contains(&card.to_string()) {
+                cards.push(card.to_string());
+            }
+        }
+    }
+    cards.sort();
+    cards.iter().flat_map(|c| current_mode(c)).collect()
+}
+
 fn display() -> String {
+    #[cfg(target_os = "linux")]
+    {
+        let modes = active_modes();
+        if !modes.is_empty() { return modes.join(", "); }
+    }
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     if let Ok(entries) = fs::read_dir("/sys/class/drm") {
